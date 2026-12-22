@@ -63,21 +63,39 @@ jobs:
       # integrity error" otherwise). Builds are reproducible, but a new rmpp-lang ref or vbuild can still change the
       # bytes of an unchanged version, so the published apk of the same file name wins. A changed package needs a
       # new version (plain versions); the log names the packages whose new build differs.
+      # GitHub Pages can answer 200 with an empty or cut-off body (seen since 2026-12-14): a published copy counts
+      # only if it has the size the published index lists and is a whole gzip stream. A copy that stays broken
+      # after retries is replaced by this build (tablets cannot install the broken one anyway).
       - name: Keep published packages of the same version
         run: |
+          base=https://lorancecall.github.io/rmpp-packages/aarch64
+          curl -sfL -o pub-index.tar.gz "$base/APKINDEX.tar.gz?t=$(date +%s)" && tar -xzOf pub-index.tar.gz APKINDEX > pub-index \
+            && grep -q '^P:' pub-index || { echo "::error::the published APKINDEX could not be read"; exit 1; }
           for f in dist/*/*.apk; do
-            n=$(basename "$f")
-            curl -sfL -o pub.apk "https://lorancecall.github.io/rmpp-packages/aarch64/$n" || { echo "new: $n"; continue; }
-            if cmp -s pub.apk "$f"; then echo "same: $n"; else echo "kept the published $n (this build differs)"; cp pub.apk "$f"; fi
+            n=$(basename "$f" .apk)
+            size=$(awk -F: -v n="$n" '/^P:/{p=$2} /^V:/{v=$2} /^S:/{if (p "-" v == n) print $2}' pub-index)
+            [ -n "$size" ] || { echo "new: $n.apk"; continue; }
+            got=
+            for try in 1 2 3; do
+              rm -f pub.apk
+              curl -sfL -o pub.apk "$base/$n.apk?try=$try" || true
+              got=$(stat -c%s pub.apk 2>/dev/null || echo 0)
+              [ "$got" = "$size" ] && gzip -t pub.apk 2>/dev/null && break
+              got="$got (broken)"; sleep 3
+            done
+            if [ "$got" != "$size" ]; then
+              echo "::warning::published $n.apk is broken on Pages ($got bytes, index: $size): publishing this build"
+            elif cmp -s pub.apk "$f"; then echo "same: $n.apk"
+            else echo "kept the published $n.apk (this build differs)"; cp pub.apk "$f"; fi
           done
-          rm -f pub.apk
+          rm -f pub.apk pub-index pub-index.tar.gz
 
       - name: Make the aarch64 repository
         run: |
           mkdir -p site/aarch64
           cp dist/aarch64/*.apk dist/noarch/*.apk site/aarch64/ 2>/dev/null || true
           docker run --rm -v "$PWD/site/aarch64:/packages" -v "$PWD/keys:/keys:ro" -w /packages \
-            ghcr.io/eeems/vbuild-builder:main sh -c "
+            ghcr.io/eeems/vbuild-builder:main sh -ec "
               cp /keys/lorancecall-rmpp.rsa.pub /etc/apk/keys/
               apk index --rewrite-arch aarch64 -o APKINDEX.tar.gz *.apk
               abuild-sign -k /keys/lorancecall-rmpp.rsa APKINDEX.tar.gz
