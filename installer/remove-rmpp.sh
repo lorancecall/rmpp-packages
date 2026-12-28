@@ -16,7 +16,7 @@
 #    /usr/bin/rmpp-* and /usr/lib/systemd/system.
 # Never `systemctl stop xochitl` (it powers the tablet off). Plain remount of /: Vellum's mount-rw would also
 # drop the /etc/dropbear bind mount (SSH host key) until the next boot.
-PURGE="" VELLUM_TOO=""
+PURGE="" VELLUM_TOO="" failed=""
 for a in "$@"; do
 	case "$a" in
 		--purge) PURGE=1 ;;
@@ -67,17 +67,19 @@ if [ -x "$V" ]; then
 		addons=$(echo $ours | tr ' ' '\n' | grep -vx rmpp-preload | tr '\n' ' ')
 		if [ -n "$addons" ]; then
 			if [ -n "$PURGE" ]; then "$V" purge $addons; else "$V" del $addons; fi ||
-				echo "warning: vellum could not remove everything"
+				{ echo "warning: vellum could not remove everything"; failed=1; }
 		fi
 		gone=""
 		for e in $lang_layouts; do
 			[ -e "$LANGS/${e%%:*}.rcc" ] || gone="$gone $(echo "${e#*:}" | tr ':' ' ')"
 		done
 		[ -z "${gone# }" ] || drop_keyboard_layouts $gone
-		# rmpp-preload last, on its own: apk keeps it (and says why) while a package of another repository needs it
+		# rmpp-preload last, on its own: apk keeps it (says why, exits 0) while a package of another repository needs it
+		# (it has already gone with the last add-on when nobody asked for it by name)
 		case " $ours " in *" rmpp-preload "*)
-			if [ -n "$PURGE" ]; then "$V" purge rmpp-preload; else "$V" del rmpp-preload; fi ||
-				echo "keeping rmpp-preload: another package needs it" ;;
+			if ! installed | grep -qx rmpp-preload; then :
+			elif [ -n "$PURGE" ]; then "$V" purge rmpp-preload; else "$V" del rmpp-preload; fi ||
+				{ echo "warning: vellum could not remove rmpp-preload"; failed=1; } ;;
 		esac
 	fi
 	if ! installed | grep -qx rmpp-preload; then
@@ -125,7 +127,18 @@ if [ -n "$VELLUM_TOO" ] && [ -x "$V" ]; then
 	if [ -n "$others" ]; then
 		echo "keeping Vellum: other packages are installed ($others)"
 	else
-		"$V" self uninstall
+		# --yes and no stdin: this script itself arrives on stdin (`sh -s`), so a prompt would read it as the answer.
+		# Not --all: that also purges installed packages, and none are left here. Vellum exits 0 even when it could
+		# not delete its folder, so look.
+		"$V" self uninstall --yes </dev/null
+		if [ -e /home/root/.vellum ]; then
+			echo "error: Vellum was not removed: /home/root/.vellum is still there"
+			failed=1
+		fi
 	fi
+fi
+if [ -n "$failed" ]; then
+	echo "rmpp removal did not finish: see the messages above"
+	exit 1
 fi
 echo "rmpp removed"
