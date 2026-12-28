@@ -21,7 +21,8 @@
       step_vellum: "Installing Vellum (the package manager)", step_repo: "Adding the rmpp package repository",
       step_installing: "Installing", step_release: "Installing from the GitHub release:",
       step_reenable: "Restoring system files after an OS update", step_removing: "Removing",
-      step_done: "Done.", failed: "Failed:", skipped: "Skipped (no description):",
+      step_done: "Done.", failed: "Failed:",
+      step_done_kept: "Done, but these stay installed because the packages in brackets need them:", skipped: "Skipped (no description):",
       advanced: "Advanced", key_file: "SSH key", browse: "Browse…", port: "SSH port",
       key_help: "Empty: the app's own key (made on first use, also used by the install scripts). Another key must have no passphrase.",
       pw_only: "Log in with the password every time (add no key to the Paper Pro)",
@@ -62,7 +63,8 @@
       step_vellum: "Vellum(패키지 관리자)을 설치합니다", step_repo: "rmpp 패키지 저장소를 추가합니다",
       step_installing: "설치합니다", step_release: "GitHub 릴리스에서 설치합니다:",
       step_reenable: "OS 업데이트 뒤의 시스템 파일을 복구합니다", step_removing: "제거합니다",
-      step_done: "완료.", failed: "실패:", skipped: "설명을 받지 못해 건너뜀:",
+      step_done: "완료.", failed: "실패:",
+      step_done_kept: "완료했지만, 괄호 안의 패키지가 쓰고 있어서 남은 것이 있습니다:", skipped: "설명을 받지 못해 건너뜀:",
       advanced: "고급", key_file: "SSH 키", browse: "찾아보기…", port: "SSH 포트",
       key_help: "비워 두면 앱의 키를 씁니다 (처음에 만들어지고, 설치 스크립트도 같은 키를 씁니다). 다른 키는 암호(passphrase)가 없어야 합니다.",
       pw_only: "매번 비밀번호로 로그인 (Paper Pro에 키를 등록하지 않음)",
@@ -163,6 +165,10 @@
         if (cb.checked) {
           selected.add(m.id);
           if (m.parent) selected.add(m.parent);          // an add-on needs its mod
+          else {                                         // its installed add-ons, or the ones that come with it
+            const addons = mods.filter(a => a.parent === m.id), have = addons.filter(a => installed.has(a.id));
+            (have.length ? have : addons.filter(a => a.withMod)).forEach(a => selected.add(a.id));
+          }
         } else {
           selected.delete(m.id);
           if (!m.parent) mods.filter(a => a.parent === m.id).forEach(a => selected.delete(a.id));
@@ -206,7 +212,7 @@
     if (last) last.className = "done";
     const li = document.createElement("li");
     li.textContent = t("step_" + key) + (detail ? " " + detail : "");
-    if (key === "done") li.className = "done";
+    if (key.startsWith("done")) li.className = "done";
     ol.append(li);
   }
   function logLine(line) {

@@ -246,9 +246,17 @@ menu() {   # $1 = installed ids; sets SELECTED
 		fi
 		case "$k" in
 			" "|x|X)
+				on=$((1 - $(echo $sel | cut -d' ' -f$cur))); id=$(cf $cur id)
+				# default=parent add-ons follow their mod; ticking it leaves them out if another add-on is ticked
+				follow=$on; i=1
+				for s in $sel; do
+					[ "$on$s" = 11 ] && [ "$(cf $i parent)" = "$id" ] && follow=""
+					i=$((i + 1))
+				done
 				new=""; i=1
 				for s in $sel; do
-					if [ $i = $cur ]; then s=$((1 - s)); fi
+					if [ $i = $cur ]; then s=$on
+					elif [ -n "$follow" ] && [ "$(cf $i default)" = parent ] && [ "$(cf $i parent)" = "$id" ]; then s=$follow; fi
 					new="$new $s"; i=$((i + 1))
 				done
 				sel=$new ;;
@@ -383,8 +391,9 @@ for i in $RELEASES; do
 done
 [ -n "$PACKAGES$RELEASES" ] || say "$(m nothing)"
 
-# 6. After a reMarkable OS update the files in the root file system are gone: restore them.
-if [ -n "$VLIST$PACKAGES" ] && $SSH "$TARGET" '[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ]'; then
+# 6. After a reMarkable OS update the files in the root file system are gone: restore them. Only when rmpp-preload (every
+#    add-on needs it) is installed: with Vellum alone there is nothing to restore.
+if $SSH "$TARGET" "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && /home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'"; then
 	say "$(m reenable)"
 	$SSH "$TARGET" '/home/root/.vellum/bin/vellum reenable' || die "$(m reenable_fail)"
 fi

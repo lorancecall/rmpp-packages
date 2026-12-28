@@ -33,9 +33,11 @@ const (
 	// rmpp-preload 0.2+: every rmpp system file under /usr/lib/rmpp; add-ons link into its preload.d
 	rmppPreloadDir = "/usr/lib/rmpp/preload.d"
 	// After an OS update the root file system is new: xochitl's drop-in and the launcher are gone (older
-	// rmpp-preload: /usr/lib/rmpp-preload/launch, 0.2+: /usr/lib/rmpp/launch).
-	restoreNeeded = "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ]"
-	restartXochi  = "systemctl reset-failed xochitl 2>/dev/null; systemctl restart xochitl; sleep 3"
+	// rmpp-preload: /usr/lib/rmpp-preload/launch, 0.2+: /usr/lib/rmpp/launch). Only when rmpp-preload is installed
+	// (every add-on needs it): with Vellum alone there is nothing to restore.
+	restoreNeeded = "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && " +
+		"/home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'"
+	restartXochi = "systemctl reset-failed xochitl 2>/dev/null; systemctl restart xochitl; sleep 3"
 )
 
 // plan works out the removal from what is on the Paper Pro. Only packages this repository provides are removed
@@ -217,6 +219,9 @@ func (a *App) Uninstall(o UninstallOptions) error {
 			return fmt.Errorf("removal failed: %w", err)
 		}
 	}
-	a.step("done", "")
-	return nil
+	if p.Vellum { // Vellum went with everything in it
+		a.step("done", "")
+		return nil
+	}
+	return a.removed(p.Packages)
 }
