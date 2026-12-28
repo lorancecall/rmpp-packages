@@ -97,9 +97,9 @@ if ($Catalog) {
     foreach ($f in Get-ChildItem (Join-Path $Catalog "*.conf") | Sort-Object Name) { $Mods += Read-Conf $f.FullName ("local/" + $f.BaseName) }
 } else {
     Say (M 'catalog')
-    $list = Join-Path $tmp "mods.txt"
-    try { Invoke-WebRequest -UseBasicParsing "$Repo/mods.txt" -OutFile $list } catch { Die (M 'catalog_fail') }
-    foreach ($line in [System.IO.File]::ReadAllLines($list, $Utf8)) {
+    $modsFile = Join-Path $tmp "mods.txt"   # not $list: that is the -List switch
+    try { Invoke-WebRequest -UseBasicParsing "$Repo/mods.txt" -OutFile $modsFile } catch { Die (M 'catalog_fail') }
+    foreach ($line in [System.IO.File]::ReadAllLines($modsFile, $Utf8)) {
         $r = ($line -replace '#.*', '').Trim()
         if (-not $r) { continue }
         $cf = Join-Path $tmp "x.conf"
@@ -150,6 +150,14 @@ function Width([string]$s) {   # display columns: Hangul syllables and other wid
 }
 function Pad([string]$s, [int]$w) { return $s + (" " * [Math]::Max(0, $w - (Width $s))) }
 
+# Tick or untick a row. default=parent add-ons follow their mod; ticking it leaves them out if another add-on is ticked.
+function Switch-Row($sel, [int]$row) {
+    $sel[$row] = -not $sel[$row]
+    $kids = @(for ($i = 0; $i -lt $Mods.Count; $i++) { if ($Mods[$i].parent -eq $Mods[$row].id) { $i } })
+    if ($sel[$row] -and @($kids | Where-Object { $sel[$_] }).Count) { return }
+    foreach ($i in $kids) { if ($Mods[$i].default -eq "parent") { $sel[$i] = $sel[$row] } }
+}
+
 function Show-Menu([string[]]$Installed) {
     $sel = @($All | ForEach-Object { ($Defaults -contains $_) -or ($Installed -contains $_) })
     $cur = 0
@@ -188,8 +196,8 @@ function Show-Menu([string[]]$Installed) {
                 "DownArrow" { if ($cur -lt $All.Count - 1) { $cur++ } }
                 "K" { if ($cur -gt 0) { $cur-- } }
                 "J" { if ($cur -lt $All.Count - 1) { $cur++ } }
-                "Spacebar" { $sel[$cur] = -not $sel[$cur] }
-                "X" { $sel[$cur] = -not $sel[$cur] }
+                "Spacebar" { Switch-Row $sel $cur }
+                "X" { Switch-Row $sel $cur }
                 "L" { $script:Lang = if ($script:Lang -eq "ko") { "en" } else { "ko" } }
                 "Q" { Write-Host "`n$(M 'cancel')"; exit 0 }
                 "Escape" { Write-Host "`n$(M 'cancel')"; exit 0 }
@@ -289,12 +297,12 @@ if ($Packages.Count -gt 0) {
 } else {
     $Chosen = @(Show-Menu $Installed)
 }
-$Vellum = @(); $Releases = @()
+$ToAdd = @(); $Releases = @()   # not $Vellum: that is the -Vellum switch
 foreach ($id in $Chosen) {
     $m = $Mods | Where-Object { $_.id -eq $id } | Select-Object -First 1
     if (-not $m) { Die "$(M 'unknown') $id" }
-    if ($m.type -eq "vellum") { $Vellum += $m.package } else { $Releases += $m }
-    if ($m.needs) { foreach ($d in ($m.needs -split ' ')) { if ($d -and $Vellum -notcontains $d) { $Vellum += $d } } }
+    if ($m.type -eq "vellum") { $ToAdd += $m.package } else { $Releases += $m }
+    if ($m.needs) { foreach ($d in ($m.needs -split ' ')) { if ($d -and $ToAdd -notcontains $d) { $ToAdd += $d } } }
 }
 
 # 3. Vellum (skipped when already installed). The bootstrap is checked against the hash in Vellum's README.
@@ -320,10 +328,10 @@ if (-not (SendFile $pubKey "cat > /home/root/.vellum/etc/apk/keys/lorancecall-rm
 Remote "grep -qxF '$Repo' /home/root/.vellum/etc/apk/repositories || echo '$Repo' >> /home/root/.vellum/etc/apk/repositories" | Out-Null
 
 # 5. Vellum packages, then release mods. The tablet's screen restarts once or twice.
-if ($Vellum.Count -gt 0) {
-    $list = $Vellum -join " "
-    Say "$(M 'installing') $list"
-    if (-not (Remote "/home/root/.vellum/bin/vellum update && /home/root/.vellum/bin/vellum add $list")) { Die (M 'install_fail') }
+if ($ToAdd.Count -gt 0) {
+    $names = $ToAdd -join " "
+    Say "$(M 'installing') $names"
+    if (-not (Remote "/home/root/.vellum/bin/vellum update && /home/root/.vellum/bin/vellum add $names")) { Die (M 'install_fail') }
 }
 foreach ($m in $Releases) {
     Say "$(M 'release') $($m.id) ($($m.repo))"
@@ -340,10 +348,11 @@ foreach ($m in $Releases) {
     }
     if (-not (Remote "cd $dir && sh rmpp-install.sh; r=`$?; cd / && rm -rf $dir; exit `$r")) { Die "$(M 'install_fail') ($($m.id))" }
 }
-if ($Vellum.Count -eq 0 -and $Releases.Count -eq 0) { Say (M 'nothing') }
+if ($ToAdd.Count -eq 0 -and $Releases.Count -eq 0) { Say (M 'nothing') }
 
-# 6. After a reMarkable OS update the files in the root file system are gone: restore them.
-if (($VList.Count + $Vellum.Count) -gt 0 -and (Remote "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ]" -Quiet)) {
+# 6. After a reMarkable OS update the files in the root file system are gone: restore them. Only when rmpp-preload (every
+#    add-on needs it) is installed: with Vellum alone there is nothing to restore.
+if (Remote "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && /home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'" -Quiet) {
     Say (M 'reenable')
     if (-not (Remote "/home/root/.vellum/bin/vellum reenable")) { Die (M 'reenable_fail') }
 }
