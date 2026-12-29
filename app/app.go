@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -58,7 +59,7 @@ type ConnectResult struct {
 	NeedPassword bool     `json:"needPassword"`
 	Installed    []string `json:"installed"` // mod ids
 	Vellum       bool     `json:"vellum"`
-	NeedsRestore bool     `json:"needsRestore"` // Vellum packages present but the OS update removed their files
+	NeedsRestore bool     `json:"needsRestore"` // rmpp add-ons installed but the OS update removed their files
 	Model        string   `json:"model"`
 	Manual       []string `json:"manual"` // mod ids whose files are on the tablet without the Vellum package
 	Auth         string   `json:"auth"`   // "key" or "password"
@@ -117,16 +118,23 @@ func (a *App) Refresh() (ConnectResult, error) {
 
 var pkgVersion = regexp.MustCompile(`-[0-9][^-]*-r[0-9]+$`)
 
+// installed lists the installed Vellum packages (names without version).
+func (t *Tablet) installed() map[string]bool {
+	set := map[string]bool{}
+	out, _ := t.run(vellumBin+" list 2>/dev/null | grep -F '[installed]' | cut -d' ' -f1", nil, nil)
+	for _, l := range strings.Fields(out) {
+		set[pkgVersion.ReplaceAllString(l, "")] = true
+	}
+	return set
+}
+
 func (a *App) status() (ConnectResult, error) {
 	t := a.tablet
 	r := ConnectResult{}
 	r.Vellum = t.ok("[ -x /home/root/.vellum/bin/vellum ]")
 	installed := map[string]bool{}
 	if r.Vellum {
-		out, _ := t.run("/home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | cut -d' ' -f1", nil, nil)
-		for _, l := range strings.Fields(out) {
-			installed[pkgVersion.ReplaceAllString(l, "")] = true
-		}
+		installed = t.installed()
 	}
 	for i := range a.mods {
 		m := &a.mods[i]
@@ -155,7 +163,7 @@ func (a *App) status() (ConnectResult, error) {
 			}
 		}
 	}
-	r.NeedsRestore = len(installed) > 0 && t.ok(restoreNeeded)
+	r.NeedsRestore = t.ok(restoreNeeded)
 	if out, err := t.run("grep -hm1 '^IMG_VERSION=' /usr/share/remarkable/update.conf /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'", nil, nil); err == nil {
 		if v := strings.TrimSpace(out); v != "" {
 			r.Model = "OS " + v
@@ -265,7 +273,7 @@ func (a *App) Install(ids []string) error {
 	}
 
 	// 4. After a reMarkable OS update the files in the root file system are gone: restore them.
-	if t.ok(restoreNeeded + " && /home/root/.vellum/bin/vellum list 2>/dev/null | grep -qF '[installed]'") {
+	if t.ok(restoreNeeded) {
 		if err := a.reenable(); err != nil {
 			return err
 		}
@@ -318,6 +326,63 @@ func (a *App) Remove(ids []string) error {
 	if _, err := a.tablet.run("/home/root/.vellum/bin/vellum del "+strings.Join(pkgs, " "), nil, a.log); err != nil {
 		return fmt.Errorf("removal failed: %w", err)
 	}
-	a.step("done", "")
+	return a.removed(pkgs)
+}
+
+// removed ends a removal of pkgs: "done", or which of them stayed and the packages that need them.
+func (a *App) removed(pkgs []string) error {
+	kept, err := a.tablet.keptPackages(pkgs)
+	if err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		a.step("done_kept", strings.Join(kept, "; "))
+	} else {
+		a.step("done", "")
+	}
 	return nil
+}
+
+// keptPackages checks a removal: `vellum del` exits 0 when it leaves a package that another one needs. Each entry is
+// "package (packages that need it, directly or not)", without those that were to be removed as well.
+func (t *Tablet) keptPackages(removed []string) ([]string, error) {
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	installed := t.installed()
+	if len(installed) == 0 { // Vellum lists at least itself
+		return nil, errors.New("could not read the installed packages after the removal")
+	}
+	asked := map[string]bool{}
+	for _, p := range removed {
+		asked[p] = true
+	}
+	var kept []string
+	for _, p := range removed {
+		if !installed[p] {
+			continue
+		}
+		var needed []string
+		seen := map[string]bool{p: true}
+		for queue := []string{p}; len(queue) > 0; queue = queue[1:] {
+			out, _ := t.run(vellumBin+" info -q -r "+queue[0]+" 2>/dev/null", nil, nil)
+			for _, l := range strings.Fields(out) {
+				n := pkgVersion.ReplaceAllString(l, "")
+				if seen[n] || !installed[n] {
+					continue
+				}
+				seen[n] = true
+				queue = append(queue, n)
+				if !asked[n] {
+					needed = append(needed, n)
+				}
+			}
+		}
+		if len(needed) == 0 {
+			return nil, fmt.Errorf("%s is still installed (see the details)", p)
+		}
+		sort.Strings(needed)
+		kept = append(kept, p+" ("+strings.Join(needed, ", ")+")")
+	}
+	return kept, nil
 }

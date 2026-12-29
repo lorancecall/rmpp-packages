@@ -33,7 +33,7 @@ Paper Pro); to propose a mod, open an issue.
 | `id` | required | name in the menu and on the command line (`--packages`) |
 | `type` | required | `vellum`: a package from this repository; `release`: files from the mod's GitHub release |
 | `package` | `vellum` | Vellum package name |
-| `default` | | `1` = checked in the menu by default (installed mods are always checked) |
+| `default` | | `1` = checked in the menu by default (installed mods are always checked); `parent` (add-ons only) = checked when you check its mod |
 | `short_ko`, `short_en` | required | one-line description in the list (about 30 columns; Hangul counts as 2) |
 | `detail_ko`, `detail_en` | required | full description under the list: up to 3 lines separated by `\|`, each within about 64 columns |
 | `needs` | | Vellum packages installed first (for example `rmpp-preload`) |

@@ -7,7 +7,8 @@ up an SSH key, installs Vellum if it is missing, adds the rmpp package repositor
 ## The menu
 
 One line per mod (short description, "installed" mark), and the full description of the mod under the cursor below
-the list. Languages (with Korean) and Bluetooth are selected by default; installed mods stay selected. Script keys:
+the list. Languages (with Korean) and Bluetooth are selected by default; installed mods stay selected. Picking
+handwriting recognition also picks its Korean model: change it to the languages you write. Script keys:
 ↑↓ to move, Space to select, **L to switch between Korean and English** (the language starts from your system
 language), Enter to install, Q to quit (nothing is installed).
 

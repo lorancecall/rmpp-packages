@@ -28,6 +28,7 @@ type Mod struct {
 	Assets    []string          `json:"assets"`
 	Check     string            `json:"-"` // shell test on the tablet for release mods
 	Default   bool              `json:"default"`
+	WithMod   bool              `json:"withMod"` // default=parent: an add-on ticked together with its mod
 	Parent    string            `json:"parent"`
 	Label     string            `json:"label"`
 	Short     map[string]string `json:"short"`  // ko / en
@@ -75,7 +76,7 @@ func modFrom(kv map[string]string, repo, parent string) Mod {
 	m := Mod{
 		ID: kv["id"], Repo: repo, Type: kv["type"], Package: kv["package"],
 		Needs: strings.Fields(kv["needs"]), Assets: strings.Fields(kv["assets"]), Check: kv["check"],
-		Default: kv["default"] == "1", Parent: parent, Label: kv["label"], Addons: kv["addons"],
+		Default: kv["default"] == "1", WithMod: kv["default"] == "parent", Parent: parent, Label: kv["label"], Addons: kv["addons"],
 		Short:  map[string]string{"ko": kv["short_ko"], "en": kv["short_en"]},
 		Detail: map[string]string{"ko": kv["detail_ko"], "en": kv["detail_en"]},
 	}

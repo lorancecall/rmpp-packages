@@ -60,7 +60,14 @@ password.
   "local network access" in the VPN app.
 - **Permission denied**: check the password again in Copyrights and Licenses (it is case-sensitive).
 - **`WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED`** after a factory reset: the Paper Pro has a new key. Remove the
-  old one with `ssh-keygen -R 10.11.99.1` (or the Wi-Fi address) and connect again.
+  old one with `ssh-keygen -R 10.11.99.1` (or the Wi-Fi address) and connect again. This also covers the install
+  scripts, which use `ssh`.
+- **rmpp setup (the app) says `host key changed`** after a factory reset: the app remembers keys in its own file, which
+  `ssh-keygen -R` does not touch. Open the file in a text editor, delete the line that starts with the Paper Pro's
+  address (or delete the file) and connect again:
+  - Windows: `%APPDATA%\rmpp-setup\known_hosts`
+  - macOS: `~/Library/Application Support/rmpp-setup/known_hosts`
+  - Linux: `~/.config/rmpp-setup/known_hosts` (or under `$XDG_CONFIG_HOME`)
 - **USB: nothing at `10.11.99.1`**: try another cable or port (some USB-C cables only charge) and wait until the
   new network connection appears on the computer.
 
