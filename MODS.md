@@ -83,7 +83,8 @@ runs `sh rmpp-install.sh` there as root, then deletes the folder. The script mus
   deletes it after the restart. Data and large files go to `/home/root/`; nothing xochitl needs at startup may be
   in `/home` (it is mounted after xochitl starts).
 
-After a reMarkable OS update `/usr/lib` is replaced: running the installer again reinstalls the mod.
+After a reMarkable OS update `/usr/lib` is replaced: running the script again restores the Vellum packages
+([installer.md](docs/installer.md#after-a-remarkable-os-update)), then reinstalls the mod.
 
 Example: [rmpp-bt](https://github.com/lorancecall/rmpp-bt/blob/main/rmpp-mod.conf) (`vellum`). No mod in the menu
 uses `release` at the moment: every one is a Vellum package (rmpp-hwr moved from `release` to `vellum` in 0.4).

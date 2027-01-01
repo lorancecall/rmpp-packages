@@ -39,7 +39,7 @@ git grep -l 'maintainer=' packages
 
 ## Changing the key later
 
-The next push to `main` re-signs every package and the index. A Paper Pro that only have the old public key then fails
+The next push to `main` re-signs every package and the index. A Paper Pro that only has the old public key then fails
 `vellum update` with an untrusted-signature error until it gets the new one: run the installer again, or on the
 Paper Pro `wget -qO- https://<owner>.github.io/rmpp-packages/install.sh | sh`. Installed packages keep working in the
 meantime. If the name changed, the old `.pub` can be deleted from `/home/root/.vellum/etc/apk/keys/`.

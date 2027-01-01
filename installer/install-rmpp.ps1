@@ -47,6 +47,7 @@ $Text = @{
         release = "GitHub 릴리스에서 받아 설치합니다:"; release_fail = "릴리스 파일을 받지 못했습니다"
         unknown = "목록에 없는 mod입니다:"; nothing = "선택한 항목이 없습니다. 저장소만 추가했습니다."
         reenable = "OS 업데이트 뒤의 시스템 파일을 복구합니다 (vellum reenable)"; reenable_fail = "vellum reenable에 실패했습니다"
+        restore_fail = "OS 업데이트 뒤의 복구나 설치에 실패했습니다 (위의 Vellum 메시지를 보세요)"
         cancel = "취소했습니다. 아무것도 설치하지 않았습니다."; done = "완료."
         again = "reMarkable OS를 업데이트한 뒤에는 이 스크립트를 다시 실행하세요."; remove = "Vellum 패키지 제거:"
         title = "rmpp 설치"; lang = "한국어"; col_name = "이름"; col_desc = "설명"
@@ -66,6 +67,7 @@ $Text = @{
         release = "Installing from the GitHub release:"; release_fail = "could not download the release files"
         unknown = "not in the list of mods:"; nothing = "Nothing selected; only the repository was added."
         reenable = "Restoring system files after an OS update (vellum reenable)"; reenable_fail = "vellum reenable failed"
+        restore_fail = "the restore after the OS update, or the installation after it, failed (see Vellum's message above)"
         cancel = "Cancelled. Nothing was installed."; done = "Done."
         again = "After a reMarkable OS update, run this script again."; remove = "Remove a Vellum package:"
         title = "rmpp setup"; lang = "English"; col_name = "Name"; col_desc = "What it does"
@@ -328,10 +330,26 @@ if (-not (SendFile $pubKey "cat > /home/root/.vellum/etc/apk/keys/lorancecall-rm
 Remote "grep -qxF '$Repo' /home/root/.vellum/etc/apk/repositories || echo '$Repo' >> /home/root/.vellum/etc/apk/repositories" | Out-Null
 
 # 5. Vellum packages, then release mods. The tablet's screen restarts once or twice.
-if ($ToAdd.Count -gt 0) {
-    $names = $ToAdd -join " "
+#    After a reMarkable OS update the files in the root file system are gone, and Vellum refuses `add` until `upgrade` has
+#    run: upgrade (it stops when a package has no version for the new OS), restore, then add. All in one connection:
+#    Vellum's mount-rw (reenable) can keep new SSH connections from working until the next boot. The restart that reenable
+#    arms would run into the add, so it is put off until after it.
+$vbin = "/home/root/.vellum/bin/vellum"   # not $Vellum: that is the -Vellum switch
+# the restore is for rmpp-preload (every add-on needs it): with Vellum alone there is nothing to restore
+$restoreNeeded = "[ -x $vbin ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && $vbin list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'"
+$names = $ToAdd -join " "
+$restore = Remote $restoreNeeded -Quiet
+if ($restore) {
+    Say (M 'reenable')
+    $cmd = "$vbin update && $vbin upgrade --yes && $vbin reenable"
+    if ($names) {
+        Say "$(M 'installing') $names"
+        $cmd += " && { systemctl stop rmpp-restart-xochitl.timer; $vbin add $names; r=`$?; systemctl is-active -q rmpp-restart-xochitl.timer rmpp-restart-xochitl.service || systemd-run --quiet --unit=rmpp-restart-xochitl --on-active=2 /usr/lib/rmpp/restart; exit `$r; }"
+    }
+    if (-not (Remote $cmd)) { Die (M 'restore_fail') }
+} elseif ($names) {
     Say "$(M 'installing') $names"
-    if (-not (Remote "/home/root/.vellum/bin/vellum update && /home/root/.vellum/bin/vellum add $names")) { Die (M 'install_fail') }
+    if (-not (Remote "$vbin update && $vbin add $names")) { Die (M 'install_fail') }
 }
 foreach ($m in $Releases) {
     Say "$(M 'release') $($m.id) ($($m.repo))"
@@ -350,11 +368,10 @@ foreach ($m in $Releases) {
 }
 if ($ToAdd.Count -eq 0 -and $Releases.Count -eq 0) { Say (M 'nothing') }
 
-# 6. After a reMarkable OS update the files in the root file system are gone: restore them. Only when rmpp-preload (every
-#    add-on needs it) is installed: with Vellum alone there is nothing to restore.
-if (Remote "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && /home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'" -Quiet) {
+# 6. rmpp-preload's files missing right after installing it: put them in place (not after the restore above).
+if (-not $restore -and (Remote $restoreNeeded -Quiet)) {
     Say (M 'reenable')
-    if (-not (Remote "/home/root/.vellum/bin/vellum reenable")) { Die (M 'reenable_fail') }
+    if (-not (Remote "$vbin reenable")) { Die (M 'reenable_fail') }
 }
 
 Remove-Item -Recurse -Force $tmp

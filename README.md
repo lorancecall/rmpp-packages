@@ -58,8 +58,9 @@ None of them needs xovi, and they stay on after a reboot ([how](docs/how-it-work
      sh install-rmpp.sh
      ```
 
-3. **After every reMarkable OS update**: **Restore** in the app, or run the script again. An OS update replaces the
-   system files the add-ons live in.
+3. **After every reMarkable OS update**: run the script again, or press **Restore** in the app. An OS update replaces
+   the system files the add-ons live in. To install something new with the app after that, first run `vellum upgrade`
+   once on the Paper Pro: [docs/installer.md](docs/installer.md#after-a-remarkable-os-update).
 
 Every add-on installs what it needs with it (`rmpp-preload` always): [docs/packages.md](docs/packages.md).
 

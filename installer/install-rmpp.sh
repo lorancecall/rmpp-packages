@@ -72,6 +72,7 @@ m() {
 			nothing) echo "선택한 항목이 없습니다. 저장소만 추가했습니다." ;;
 			reenable) echo "OS 업데이트 뒤의 시스템 파일을 복구합니다 (vellum reenable)" ;;
 			reenable_fail) echo "vellum reenable에 실패했습니다" ;;
+			restore_fail) echo "OS 업데이트 뒤의 복구나 설치에 실패했습니다 (위의 Vellum 메시지를 보세요)" ;;
 			cancel) echo "취소했습니다. 아무것도 설치하지 않았습니다." ;;
 			done) echo "완료." ;;
 			again) echo "reMarkable OS를 업데이트한 뒤에는 이 스크립트를 다시 실행하세요." ;;
@@ -109,6 +110,7 @@ m() {
 			nothing) echo "Nothing selected; only the repository was added." ;;
 			reenable) echo "Restoring system files after an OS update (vellum reenable)" ;;
 			reenable_fail) echo "vellum reenable failed" ;;
+			restore_fail) echo "the restore after the OS update, or the installation after it, failed (see Vellum's message above)" ;;
 			cancel) echo "Cancelled. Nothing was installed." ;;
 			done) echo "Done." ;;
 			again) echo "After a reMarkable OS update, run this script again." ;;
@@ -372,10 +374,26 @@ curl -fsSL "$REPO/lorancecall-rmpp.rsa.pub" |
 $SSH "$TARGET" "grep -qxF '$REPO' /home/root/.vellum/etc/apk/repositories || echo '$REPO' >> /home/root/.vellum/etc/apk/repositories"
 
 # 5. Vellum packages, then release mods. The tablet's screen restarts once or twice.
-if [ -n "$PACKAGES" ]; then
+#    After a reMarkable OS update the files in the root file system are gone, and Vellum refuses `add` until `upgrade` has
+#    run: upgrade (it stops when a package has no version for the new OS), restore, then add. All in one connection:
+#    Vellum's mount-rw (reenable) can keep new SSH connections from working until the next boot. The restart that reenable
+#    arms would run into the add, so it is put off until after it.
+vellum=/home/root/.vellum/bin/vellum
+# the restore is for rmpp-preload (every add-on needs it): with Vellum alone there is nothing to restore
+restore_needed="[ -x $vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && $vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'"
+RESTORE=""
+if $SSH "$TARGET" "$restore_needed"; then
+	RESTORE=1
+	say "$(m reenable)"
+	cmd="$vellum update && $vellum upgrade --yes && $vellum reenable"
+	if [ -n "$PACKAGES" ]; then
+		say "$(m installing) $PACKAGES"
+		cmd="$cmd && { systemctl stop rmpp-restart-xochitl.timer; $vellum add $PACKAGES; r=\$?; systemctl is-active -q rmpp-restart-xochitl.timer rmpp-restart-xochitl.service || systemd-run --quiet --unit=rmpp-restart-xochitl --on-active=2 /usr/lib/rmpp/restart; exit \$r; }"
+	fi
+	$SSH "$TARGET" "$cmd" || die "$(m restore_fail)"
+elif [ -n "$PACKAGES" ]; then
 	say "$(m installing) $PACKAGES"
-	$SSH "$TARGET" "/home/root/.vellum/bin/vellum update && /home/root/.vellum/bin/vellum add $PACKAGES" ||
-		die "$(m install_fail)"
+	$SSH "$TARGET" "$vellum update && $vellum add $PACKAGES" || die "$(m install_fail)"
 fi
 for i in $RELEASES; do
 	id=$(cf $i id) repo=$(cat "$CAT/$i.repo")
@@ -391,11 +409,10 @@ for i in $RELEASES; do
 done
 [ -n "$PACKAGES$RELEASES" ] || say "$(m nothing)"
 
-# 6. After a reMarkable OS update the files in the root file system are gone: restore them. Only when rmpp-preload (every
-#    add-on needs it) is installed: with Vellum alone there is nothing to restore.
-if $SSH "$TARGET" "[ -x /home/root/.vellum/bin/vellum ] && [ ! -e /usr/lib/systemd/system/xochitl.service.d/zz-rmpp-preload.conf ] && /home/root/.vellum/bin/vellum list 2>/dev/null | grep -F '[installed]' | grep -q '^rmpp-preload-[0-9]'"; then
+# 6. rmpp-preload's files missing right after installing it: put them in place (not after the restore above).
+if [ -z "$RESTORE" ] && $SSH "$TARGET" "$restore_needed"; then
 	say "$(m reenable)"
-	$SSH "$TARGET" '/home/root/.vellum/bin/vellum reenable' || die "$(m reenable_fail)"
+	$SSH "$TARGET" "$vellum reenable" || die "$(m reenable_fail)"
 fi
 
 say "$(m done)"
