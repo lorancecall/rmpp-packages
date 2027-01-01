@@ -21,6 +21,10 @@ has not moved yet. The installers download `https://lorancecall.github.io/rmpp-p
 run. Menu order: mods already in mods.txt keep their place; new ones follow (`order=` in rmpp-mod.conf, default
 100, then by name). `python3 scripts/registry.py --list` shows what it finds.
 
+To take a package out of the repository, remove its `packaging/` folder (or the topic) and add its name to
+[`removed-packages.txt`](removed-packages.txt) here: a package that is published but missing from a new build
+otherwise stops the run, and the published site stays as it is.
+
 Only repositories owned by lorancecall are read (a `type=release` mod runs its own install script as root on the
 Paper Pro); to propose a mod, open an issue.
 

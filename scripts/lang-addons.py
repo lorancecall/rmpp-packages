@@ -13,6 +13,7 @@ language. The installer's list goes to site-addons/rmpp-lang.txt (published as a
 import argparse
 import gzip
 import hashlib
+import http.client
 import os
 import re
 import shutil
@@ -21,7 +22,10 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import time
 from pathlib import Path
+
+from registry import get
 
 ROOT = Path(__file__).resolve().parents[1]
 RESERVED = {"en", "latin"}                # part of the rmpp-lang core; every other language is an add-on
@@ -43,12 +47,14 @@ CODES_URL = "https://raw.githubusercontent.com/lorancecall/rmpp-hwr-db/main/scri
 def shared_codes():
     """The language codes shared by rmpp-hwr-db, rmpp-hwr and rmpp-lang (ISO 639-1 + variants), read as text from
     rmpp-hwr-db's scripts/languages.py (not imported). Empty set = not available, no check."""
-    import urllib.request
     try:
-        text = urllib.request.urlopen(CODES_URL, timeout=20).read().decode("utf-8")
-    except OSError:
+        data = get(CODES_URL, raw=True)
+    except (OSError, http.client.HTTPException):
+        data = None
+    if data is None:
         print("note: could not read the shared language codes; add-on codes not checked")
         return set()
+    text = data.decode("utf-8")
     iso = re.search(r'ISO_639_1 = set\("""(.*?)"""', text, re.S)
     var = re.search(r"VARIANTS = \{(.*?)\}", text)
     if not iso:
@@ -151,8 +157,11 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="lang-addons-"))
     src = Path(a.src).resolve() if a.src else tmp / "src"
     if not a.src:
-        subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", ref, f"https://github.com/{repo}.git", str(src)],
-                       check=True)
+        clone = ["git", "clone", "-q", "--depth", "1", "-b", ref, f"https://github.com/{repo}.git", str(src)]
+        for wait in (5, 15, 30, None):   # git removes the folder of a failed clone
+            if subprocess.run(clone, check=wait is None).returncode == 0:
+                break
+            time.sleep(wait)
     codes = sorted(p.parent.name for p in (src / "languages").glob("*/language.conf") if p.parent.name not in RESERVED)
     allowed = shared_codes()
     if allowed:
