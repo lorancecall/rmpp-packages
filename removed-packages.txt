@@ -1,0 +1,2 @@
+# Packages taken out of the repository on purpose, one name per line. The publish run fails when a package of the
+# published index is missing from the new build and is not listed here (.github/workflows/publish.yml).

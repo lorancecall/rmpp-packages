@@ -15,11 +15,13 @@ rmpp-mod.conf (default 100), then by name. Reads the default branch. GITHUB_TOKE
 """
 import argparse
 import datetime
+import http.client
 import json
 import os
 import pathlib
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -34,12 +36,23 @@ def get(url, raw=False):
     token = os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         req.add_header("Authorization", f"Bearer {token}")
-    try:
-        data = urllib.request.urlopen(req, timeout=60).read()
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise
+    for wait in (2, 5, 15, 30, None):   # five tries; the last failure is raised, so the run still fails
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if wait is None or not (e.code == 429 or e.code >= 500):
+                raise
+            err = e
+        except (OSError, http.client.HTTPException) as e:   # URLError, timeout, reset, cut-off body
+            if wait is None:
+                raise
+            err = e
+        print(f"retry in {wait} s: {url}: {err}", file=sys.stderr)
+        time.sleep(wait)
     return data if raw else json.loads(data)
 
 

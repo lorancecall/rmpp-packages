@@ -17,13 +17,20 @@ permissions:
   pages: write
   id-token: write
 
+# one publish at a time. Other runs (pull requests) are not in that group: a new run there would cancel a waiting publish
 concurrency:
-  group: pages
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || format('build-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # the image the packages are built and signed in, by digest (its tags move). vbuild only takes a tag, so the
+      # "Builder image" step gives this digest a local one. To update: the digest of a newer :main, in a pull request
+      BUILDER: ghcr.io/eeems/vbuild-builder
+      BUILDER_DIGEST: sha256:eb6117c636104b06ef9cd9036fa605620bc39ba06183d8f3e52c1caff22578d3
+      VBUILD_BUILDER_TAG: pinned
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,15 +38,20 @@ jobs:
 
       - name: Install vbuild
         run: |
-          sudo curl -sfL https://github.com/Eeems/vbuild/releases/download/0.0.36/vbuild-x86_64-glibc -o /usr/local/bin/vbuild
-          sudo chmod +x /usr/local/bin/vbuild
+          curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/vbuild" \
+            https://github.com/Eeems/vbuild/releases/download/0.0.36/vbuild-x86_64-glibc
+          echo "26d2185dc9599893d80fa1d91ba92480e99b3beb0de8b4cad1ff12224c59a74f  $RUNNER_TEMP/vbuild" | sha256sum -c
+          sudo install -m755 "$RUNNER_TEMP/vbuild" /usr/local/bin/vbuild
 
-      - name: Signing key
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      # vbuild still pulls :main before each build, but runs the image with the tag VBUILD_BUILDER_TAG
+      - name: Builder image
         run: |
-          printf '%s\n' "$SIGNING_KEY" > keys/lorancecall-rmpp.rsa
-          chmod 600 keys/lorancecall-rmpp.rsa
+          for wait in 5 15 30 ''; do
+            docker pull -q "$BUILDER@$BUILDER_DIGEST" && break
+            [ -n "$wait" ] || exit 1
+            sleep "$wait"
+          done
+          docker tag "$BUILDER@$BUILDER_DIGEST" "$BUILDER:$VBUILD_BUILDER_TAG"
 
       - name: Add-ons from their repositories (topic rmpp)
         env:
@@ -55,6 +67,14 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 scripts/packages-doc.py --check
 
+      # written as late as possible: the steps above do not need it
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          printf '%s\n' "$SIGNING_KEY" > keys/lorancecall-rmpp.rsa
+          chmod 600 keys/lorancecall-rmpp.rsa
+
       - name: Build packages
         run: |
           for p in packages/*/; do ./scripts/build-package.sh "$(basename "$p")"; done
@@ -69,8 +89,19 @@ jobs:
       - name: Keep published packages of the same version
         run: |
           base=https://lorancecall.github.io/rmpp-packages/aarch64
-          curl -sfL -o pub-index.tar.gz "$base/APKINDEX.tar.gz?t=$(date +%s)" && tar -xzOf pub-index.tar.gz APKINDEX > pub-index \
-            && grep -q '^P:' pub-index || { echo "::error::the published APKINDEX could not be read"; exit 1; }
+          for wait in 5 15 30 ''; do
+            curl -sSfL -o pub-index.tar.gz "$base/APKINDEX.tar.gz?t=$(date +%s)" \
+              && tar -xzOf pub-index.tar.gz APKINDEX > pub-index && grep -q '^P:' pub-index && break
+            [ -n "$wait" ] || { echo "::error::the published APKINDEX could not be read"; exit 1; }
+            sleep "$wait"
+          done
+          # a published package that this run did not build is a mistake (a lost topic, a wrong 404), unless it is listed
+          missing=
+          for p in $(sed -n 's/^P://p' pub-index | sort -u); do
+            ls dist/*/"$p"-[0-9]*.apk >/dev/null 2>&1 && continue
+            if grep -qxF "$p" removed-packages.txt; then echo "removed on purpose: $p"; else missing="$missing $p"; fi
+          done
+          [ -z "$missing" ] || { echo "::error::published before, not built now:$missing (meant to go? list it in removed-packages.txt)"; exit 1; }
           for f in dist/*/*.apk; do
             n=$(basename "$f" .apk)
             size=$(awk -F: -v n="$n" '/^P:/{p=$2} /^V:/{v=$2} /^S:/{if (p "-" v == n) print $2}' pub-index)
@@ -93,9 +124,9 @@ jobs:
       - name: Make the aarch64 repository
         run: |
           mkdir -p site/aarch64
-          cp dist/aarch64/*.apk dist/noarch/*.apk site/aarch64/ 2>/dev/null || true
+          cp dist/*/*.apk site/aarch64/
           docker run --rm -v "$PWD/site/aarch64:/packages" -v "$PWD/keys:/keys:ro" -w /packages \
-            ghcr.io/eeems/vbuild-builder:main sh -ec "
+            "$BUILDER@$BUILDER_DIGEST" sh -ec "
               cp /keys/lorancecall-rmpp.rsa.pub /etc/apk/keys/
               apk index --rewrite-arch aarch64 -o APKINDEX.tar.gz *.apk
               abuild-sign -k /keys/lorancecall-rmpp.rsa APKINDEX.tar.gz

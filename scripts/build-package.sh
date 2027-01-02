@@ -17,8 +17,14 @@ SOURCE_DATE_EPOCH=$(cat "$DIR/.source-epoch" 2>/dev/null || true)
 [ -n "$SOURCE_DATE_EPOCH" ] || SOURCE_DATE_EPOCH=$(git -C "$ROOT" log -1 --format=%ct -- "packages/$PACKAGE")
 # generated packages (scripts/lang-addons.py) are not in git: use the time of their source pin
 [ -n "$SOURCE_DATE_EPOCH" ] || SOURCE_DATE_EPOCH=$(git -C "$ROOT" log -1 --format=%ct -- lang-addons.conf)
-WORK=$(mktemp -d)
-cp -r "$DIR/." "$WORK"
-SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH VBUILD_KEY_NAME=$KEY CARCH=$ARCH vbuild -C "$WORK" all
+# up to three tries, each in a clean folder: vbuild pulls its image and abuild downloads the sources every time
+for wait in 10 30 ''; do
+	WORK=$(mktemp -d)
+	cp -r "$DIR/." "$WORK"
+	SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH VBUILD_KEY_NAME=$KEY CARCH=$ARCH vbuild -C "$WORK" all && break
+	[ -n "$wait" ] || { echo "$PACKAGE: the build failed"; exit 1; }
+	echo "$PACKAGE: the build failed, again in $wait s"
+	sleep "$wait"
+done
 cp -r "$WORK/dist/." "$ROOT/dist/"
 ls -la "$ROOT/dist/"*/*.apk
