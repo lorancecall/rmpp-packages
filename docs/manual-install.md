@@ -46,8 +46,8 @@ once, about 15 seconds after the command ends, also when several packages are in
 
 | When | Command |
 |---|---|
-| Updates | `vellum upgrade` |
-| After a reMarkable OS update | `vellum reenable` (puts the add-ons' system files back) |
+| Updates | `vellum update && vellum upgrade` |
+| After a reMarkable OS update | `vellum update && vellum upgrade`, then `vellum reenable` (puts the add-ons' system files back). `vellum add` refuses to run before the upgrade |
 | Remove | see [uninstall.md](uninstall.md) |
 
 `vellum update` failing with an untrusted signature means the Paper Pro lacks the current public key: run step 2 again.

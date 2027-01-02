@@ -27,7 +27,8 @@ package repository. The Paper Pro's system is stock again. Packages from other V
 
 Step 2, and also the add-ons' settings and data in `/home` (for example Tailscale's state, handwriting models, fonts
 you added). rmpp setup: tick **Also delete their settings and data** before **Remove everything**; command line: add
-`--purge`. Add `--vellum` (or the app's checkbox) to remove Vellum too, when nothing else uses it.
+`--purge` (Windows: `-Purge`). Add `--vellum` (Windows: `-Vellum`; in the app: the checkbox) to remove Vellum too,
+when nothing else uses it.
 
 Your notebooks are never touched.
 
